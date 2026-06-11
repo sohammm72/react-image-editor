@@ -72,6 +72,8 @@ const useDragAndDrop = (
           zIndex: 0,
           brightness: 0,
           _filters: ["Brighten"],
+          material: data.material,
+          materialSku: data.materialSku,
           updatedAt: Date.now(),
         },
         className: "sample-image",

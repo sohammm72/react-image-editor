@@ -3,14 +3,6 @@ import { Transformer } from "react-konva";
 import { Node, NodeConfig } from "konva/lib/Node";
 import { useHotkeys } from "react-hotkeys-hook";
 import { nanoid } from "nanoid";
-import { Button, Col, Modal, Row } from "react-bootstrap";
-import Header from "./header";
-import Layout from "./layout";
-import SettingBar from "./settingBar";
-import TabGroup from "./tab";
-import workModeList from "./config/workMode.json";
-import NavBar from "./navBar";
-import NavBarButton from "./navBar/NavBarButton";
 import View from "./view";
 import Frame, { FrameProps } from "./view/frame";
 import { StageData } from "./redux/currentStageData";
@@ -22,17 +14,17 @@ import useSelection from "./hook/useSelection";
 import useTab from "./hook/useTab";
 import useTransformer from "./hook/useTransformer";
 import useStage from "./hook/useStage";
-import useTool from "./hook/useTool";
 import TextItem, { TextItemProps } from "./view/object/text";
 import ShapeItem, { ShapeItemProps } from "./view/object/shape";
 import IconItem, { IconItemProps } from "./view/object/icon";
 import LineItem, { LineItemProps } from "./view/object/line";
-import useModal from "./hook/useModal";
-import hotkeyList from "./config/hotkey.json";
 import useHotkeyFunc from "./hook/useHotkeyFunc";
 import useWorkHistory from "./hook/useWorkHistory";
-import useI18n from "./hook/usei18n";
 import { initialStageDataList } from "./redux/initilaStageDataList";
+import EditorShell from "./editorShell/EditorShell";
+import MaterialSheetModal from "./materialSheet/MaterialSheetModal";
+import { getUsedMaterials } from "./materialSheet/materialSheetUtils";
+import { loadBoard, saveBoard } from "./persistence/boardStorage";
 
 export type FileKind = {
   "file-id": string;
@@ -55,10 +47,9 @@ function App() {
   const { selectedItems, onSelectItem, setSelectedItems, clearSelection }
     = useSelection(transformer);
   const { tabList, onClickTab, onCreateTab, onDeleteTab } = useTab(transformer, clearHistory);
-  const { stageData } = useItem();
+  const { stageData, alterItems } = useItem();
   const { initializeFileDataList, updateFileData } = useStageDataList();
   const stage = useStage();
-  const modal = useModal();
   const {
     deleteItems,
     copyItems,
@@ -70,8 +61,8 @@ function App() {
     flipHorizontally,
     flipVertically,
   } = useHotkeyFunc();
-  const { getTranslation } = useI18n();
   const [clipboard, setClipboard] = useState<StageData[]>([]);
+  const [displayMaterialSheet, setDisplayMaterialSheet] = useState(false);
   const createStageDataObject = (item: Node<NodeConfig>): StageData => {
     const { id } = item.attrs;
     const target = item.attrs["data-item-type"] === "frame" ? item.getParent() : item;
@@ -84,17 +75,9 @@ function App() {
       children: [],
     };
   };
-  const { getClickCallback } = useTool(
-    stage,
-    modal,
-    selectedItems,
-    setSelectedItems,
-    transformer,
-    createStageDataObject,
-    onSelectItem,
-  );
 
   const currentTabId = useMemo(() => tabList.find((tab) => tab.active)?.id ?? null, [tabList]);
+  const usedMaterials = useMemo(() => getUsedMaterials(stageData), [stageData]);
 
   const sortedStageData = useMemo(
     () =>
@@ -108,63 +91,6 @@ function App() {
         return a.attrs.zIndex - b.attrs.zIndex;
       }),
     [stageData],
-  );
-
-  const header = (
-    <Header>
-      <TabGroup
-        onClickTab={onClickTab}
-        tabList={tabList}
-        onCreateTab={onCreateTab}
-        onDeleteTab={onDeleteTab}
-      />
-    </Header>
-  );
-
-  const navBar = (
-    <NavBar>
-      {workModeList.map((data) => (
-        <NavBarButton
-          key={`navbar-${data.id}`}
-          data={data}
-          stage={stage}
-          onClick={getClickCallback(data.id)}
-        />
-      ))}
-    </NavBar>
-  );
-
-  const hotkeyModal = (
-    <Modal show={modal.displayModal} onHide={modal.closeModal}>
-      <Modal.Header closeButton>
-        <Modal.Title>Keyboard Shortcut</Modal.Title>
-      </Modal.Header>
-      <Modal.Body>
-        {hotkeyList.map((hotkey) => (
-          <Col key={hotkey.name}>
-            <h6>{getTranslation("hotkey", hotkey.id, "name")}</h6>
-            <Row className="justify-content-end" xs={4}>
-              {hotkey.keys.map((key, idx) => (
-                <React.Fragment key={hotkey.name + key}>
-                  {idx !== 0 && "+"}
-                  <Col xs="auto" className="align-items-center">
-                    <Button disabled>{key}</Button>
-                  </Col>
-                </React.Fragment>
-              ))}
-            </Row>
-          </Col>
-        ))}
-      </Modal.Body>
-    </Modal>
-  );
-
-  const settingBar = (
-    <SettingBar
-      selectedItems={selectedItems}
-      clearSelection={clearSelection}
-      stageRef={stage.stageRef}
-    />
   );
 
   const renderObject = (item: StageData) => {
@@ -223,6 +149,77 @@ function App() {
         );
       default:
         return null;
+    }
+  };
+
+  const onDeleteSelected = () => {
+    deleteItems(selectedItems, setSelectedItems, transformer.transformerRef);
+  };
+
+  const onDuplicateSelected = () => {
+    duplicateItems(selectedItems, createStageDataObject);
+  };
+
+  const downloadBoardPng = () => {
+    const currentStage = stage.stageRef.current;
+    if (!currentStage) {
+      return;
+    }
+    transformer.transformerRef.current?.nodes([]);
+    currentStage.batchDraw();
+    const link = document.createElement("a");
+    link.download = "material-moodboard.png";
+    link.href = currentStage.toDataURL({ pixelRatio: 2 });
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const zoomFromCenter = (direction: 1 | -1) => {
+    const currentStage = stage.stageRef.current;
+    if (!currentStage) {
+      return;
+    }
+
+    const scaleBy = 1.1;
+    const oldScale = currentStage.scaleX();
+    const newScale = direction > 0 ? oldScale * scaleBy : oldScale / scaleBy;
+    const center = {
+      x: currentStage.width() / 2,
+      y: currentStage.height() / 2,
+    };
+    const mousePointTo = {
+      x: (center.x - currentStage.x()) / oldScale,
+      y: (center.y - currentStage.y()) / oldScale,
+    };
+    currentStage.scale({ x: newScale, y: newScale });
+    currentStage.position({
+      x: center.x - mousePointTo.x * newScale,
+      y: center.y - mousePointTo.y * newScale,
+    });
+    currentStage.batchDraw();
+  };
+
+  const resetZoom = () => {
+    const currentStage = stage.stageRef.current;
+    if (!currentStage) {
+      return;
+    }
+    currentStage.scale({ x: 1, y: 1 });
+    currentStage.position({ x: 0, y: 0 });
+    currentStage.batchDraw();
+  };
+
+  const onSaveBoard = () => {
+    saveBoard(stageData);
+  };
+
+  const onLoadBoard = () => {
+    const savedBoard = loadBoard();
+    if (savedBoard) {
+      clearSelection();
+      alterItems(savedBoard);
+      clearHistory();
     }
   };
 
@@ -336,6 +333,16 @@ function App() {
     [selectedItems, transformer.transformerRef.current],
   );
 
+  useHotkeys(
+    "ctrl+s",
+    (e) => {
+      e.preventDefault();
+      onSaveBoard();
+    },
+    {},
+    [stageData],
+  );
+
   useEffect(() => {
     window.addEventListener("beforeunload", (e) => {
       e.preventDefault();
@@ -361,8 +368,25 @@ function App() {
   }, [stageData]);
 
   return (
-    <Layout header={header} navBar={navBar} settingBar={settingBar}>
-      {hotkeyModal}
+    <EditorShell
+      selectedItems={selectedItems}
+      canUndo={past.length > 0}
+      canRedo={future.length > 0}
+      onUndo={goToPast}
+      onRedo={goToFuture}
+      onSave={onSaveBoard}
+      onLoad={onLoadBoard}
+      onExportImage={downloadBoardPng}
+      onOpenMaterialSheet={() => setDisplayMaterialSheet(true)}
+      onZoomIn={() => zoomFromCenter(1)}
+      onZoomOut={() => zoomFromCenter(-1)}
+      onResetZoom={resetZoom}
+      onDuplicate={onDuplicateSelected}
+      onDelete={onDeleteSelected}
+      onLayerUp={() => layerUp(selectedItems)}
+      onLayerDown={() => layerDown(selectedItems)}
+      onFlipHorizontal={() => flipHorizontally(selectedItems)}
+      onFlipVertical={() => flipVertically(selectedItems)}>
       <View onSelect={onSelectItem} stage={stage}>
         {stageData.length ? sortedStageData.map((item) => renderObject(item)) : null}
         <Transformer
@@ -373,7 +397,12 @@ function App() {
           onTransformEnd={transformer.onTransformEnd}
         />
       </View>
-    </Layout>
+      <MaterialSheetModal
+        materials={usedMaterials}
+        open={displayMaterialSheet}
+        onClose={() => setDisplayMaterialSheet(false)}
+      />
+    </EditorShell>
   );
 }
 

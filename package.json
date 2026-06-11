@@ -43,7 +43,8 @@
     "redux-observable": "^2.0.0",
     "rxjs": "^7.8.1",
     "typescript": "^4.7.4",
-    "web-vitals": "^3.5.2"
+    "web-vitals": "^3.5.2",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@tensorflow/tfjs-backend-cpu": "^3.18.0",

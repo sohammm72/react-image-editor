@@ -20,6 +20,13 @@ html,
 body,
 #root {
   height: 100%;
-  background-color: var(--color-dark) !important;
+  margin: 0;
+  background-color: #f4f5f7 !important;
   overflow: hidden;
+}
+
+button,
+input,
+select {
+  font: inherit;
 }
